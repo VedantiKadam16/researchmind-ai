@@ -69,7 +69,7 @@ class RAGService:
         # 3. Generate response via Gemini API
         response_text = ""
         if self.gemini_key:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={self.gemini_key}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={self.gemini_key}"
             headers = {"Content-Type": "application/json"}
             data = {
                 "systemInstruction": {
