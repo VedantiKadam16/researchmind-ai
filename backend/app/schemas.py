@@ -32,7 +32,7 @@ class ChatOut(BaseModel):
     user_id: str
     title: str
     created_at: datetime
-    messages: List[ChatMessageOut] = []
+    messages: List[ChatMessageOut] = Field(default_factory=list)
 
     class Config:
         from_attributes = True

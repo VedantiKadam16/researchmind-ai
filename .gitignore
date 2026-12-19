@@ -34,6 +34,7 @@ backend/.env
 backend/.env.*
 frontend/.env
 frontend/.env.*
+!backend/.env.example
 
 # IDEs and OS files
 .vscode/

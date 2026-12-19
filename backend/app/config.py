@@ -6,6 +6,15 @@ load_dotenv()
 class Settings:
     PROJECT_NAME: str = "ResearchMind AI SaaS"
     API_V1_STR: str = "/api/v1"
+    FLASK_ENV: str = os.getenv("FLASK_ENV", "production").strip().lower()
+    CORS_ORIGINS: list[str] = [
+        origin.strip()
+        for origin in os.getenv(
+            "CORS_ORIGINS",
+            "http://localhost:3000,http://localhost:3001,https://researchmind.ai",
+        ).split(",")
+        if origin.strip()
+    ]
 
     # Server configuration
     PORT: int = int(os.getenv("PORT", "8000"))
@@ -28,8 +37,9 @@ class Settings:
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 
     # Clerk Auth
-    CLERK_PEM_PUBLIC_KEY: str = os.getenv("CLERK_PEM_PUBLIC_KEY", "")
     CLERK_API_URL: str = os.getenv("CLERK_API_URL", "https://api.clerk.com/v1")
     CLERK_SECRET_KEY: str = os.getenv("CLERK_SECRET_KEY", "")
+    CLERK_JWT_ISSUER: str = os.getenv("CLERK_JWT_ISSUER", "").strip()
+    CLERK_JWT_AUDIENCE: str = os.getenv("CLERK_JWT_AUDIENCE", "").strip()
 
 settings = Settings()

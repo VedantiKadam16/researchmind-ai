@@ -8,10 +8,9 @@ class PDFProcessor:
         """
         Extracts raw text and metadata from PDF bytes.
         """
-        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-        text = ""
-        for page in doc:
-            text += page.get_text()
+        with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+            text = "".join(page.get_text() for page in doc)
+            title = doc.metadata.get("title", "")
         
         # Clean text
         text_clean = re.sub(r'\s+', ' ', text).strip()
@@ -22,7 +21,6 @@ class PDFProcessor:
         char_count = len(text_clean)
         
         # Try to parse title & abstract
-        title = doc.metadata.get("title", "")
         if not title and len(words) > 5:
             # Fallback to first few words
             title = " ".join(words[:6]) + "..."
@@ -47,6 +45,9 @@ class PDFProcessor:
         """
         Splits text into chunks of chunk_size with overlap.
         """
+        if chunk_size <= 0 or chunk_overlap < 0 or chunk_overlap >= chunk_size:
+            raise ValueError("chunk_size must be positive and chunk_overlap must be smaller than chunk_size.")
+
         chunks = []
         start = 0
         text_len = len(text)
