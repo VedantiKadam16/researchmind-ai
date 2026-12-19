@@ -1,3 +1,4 @@
+import logging
 from fastapi import APIRouter, UploadFile, File, Depends, BackgroundTasks, HTTPException, Response
 from sqlalchemy.orm import Session
 from app.database import get_db
@@ -9,6 +10,7 @@ from app.services.agent_service import orchestrator_agent
 from typing import List
 
 router = APIRouter(prefix="/papers", tags=["papers"])
+logger = logging.getLogger(__name__)
 
 def run_agent_analysis_in_background(paper_id: str, text: str, db_session_maker):
     """
@@ -29,30 +31,36 @@ def run_agent_analysis_in_background(paper_id: str, text: str, db_session_maker)
         )
         db.add(analysis)
         db.commit()
-    except Exception as e:
-        print(f"Error in background agent analysis: {e}")
+    except Exception as exc:
+        db.rollback()
+        logger.error(
+            "Background agent analysis failed for paper %s (%s).",
+            paper_id,
+            type(exc).__name__,
+        )
     finally:
         db.close()
 
 
 @router.post("/upload", response_model=schemas.PaperOut)
-async def upload_paper(
+def upload_paper(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     current_user_id: str = Depends(get_current_user)
 ):
-    if not file.filename.endswith(".pdf"):
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Only PDF files are supported.")
 
     # 1. Read file bytes
-    file_bytes = await file.read()
+    file_bytes = file.file.read()
     
     # 2. Extract PDF text & metadata
     try:
         extracted = PDFProcessor.extract_text_and_metadata(file_bytes)
-    except Exception as e:
-        raise HTTPException(status_code=422, detail=f"Failed to parse PDF: {str(e)}")
+    except Exception as exc:
+        logger.warning("PDF parsing failed (%s).", type(exc).__name__)
+        raise HTTPException(status_code=422, detail="Unable to process the uploaded PDF.") from None
 
     # 3. Create database record (storing PDF binary data in file_data column)
     paper = models.Paper(
@@ -138,8 +146,12 @@ def delete_paper(
     if not paper:
         raise HTTPException(status_code=404, detail="Paper not found.")
     
-    # Delete from Pinecone
-    vector_service.delete_paper_vectors(paper.id)
+    # Keep the database record if external vector cleanup fails so deletion can be retried.
+    if not vector_service.delete_paper_vectors(paper.id):
+        raise HTTPException(
+            status_code=503,
+            detail="Paper resources could not be deleted. Please retry.",
+        )
     
     # Delete from DB
     db.delete(paper)

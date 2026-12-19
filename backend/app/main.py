@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -5,27 +7,26 @@ from app.config import settings
 from app.database import engine, Base
 from app.routers import pdf, chat, agents
 
-# Auto-create tables (in SQLite or target database if not using migrations)
-Base.metadata.create_all(bind=engine)
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    try:
+        Base.metadata.create_all(bind=engine)
+        yield
+    finally:
+        engine.dispose()
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version="1.0.0",
     docs_url="/docs" if getattr(settings, 'FLASK_ENV', 'development') != "production" else None,
-    redoc_url=None
+    redoc_url=None,
+    lifespan=lifespan,
 )
-
-# CORS configuration for production SaaS
-# In production, specify actual domain like "https://researchmind.ai"
-origins = [
-    "http://localhost:3000", 
-    "http://localhost:3001",
-    "https://researchmind.ai",
-]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

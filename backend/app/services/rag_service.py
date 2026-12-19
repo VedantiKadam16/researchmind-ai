@@ -1,14 +1,17 @@
+import logging
 import requests
 from app.config import settings
 from app.services.vector_service import vector_service
 from sqlalchemy.orm import Session
 from app import models
 from typing import List, Dict, Any
-import os
+
+logger = logging.getLogger(__name__)
+GEMINI_UNAVAILABLE_MESSAGE = "Sorry, the AI service is temporarily unavailable. Please try again later."
 
 class RAGService:
     def __init__(self):
-        self.gemini_key = os.getenv("GEMINI_API_KEY")
+        self.gemini_key = settings.GEMINI_API_KEY
 
     def generate_chat_response(
         self, 
@@ -39,13 +42,15 @@ class RAGService:
             # Fallback if vectors aren't configured/found
             paper = db.query(models.Paper).filter(models.Paper.id == paper_id).first()
             if paper:
-                context_str = f"Title: {paper.title}\nAbstract: {paper.abstract}"
-                sources.append({"source": "Database metadata", "text": paper.abstract[:200]})
+                abstract = paper.abstract or ""
+                context_str = f"Title: {paper.title or ''}\nAbstract: {abstract}"
+                sources.append({"source": "Database metadata", "text": abstract[:200]})
 
         # 2. Retrieve conversation history
         messages_history = db.query(models.ChatMessage).filter(
             models.ChatMessage.chat_id == chat_id
-        ).order_by(models.ChatMessage.created_at.asc()).all()
+        ).order_by(models.ChatMessage.created_at.desc()).limit(10).all()
+        messages_history.reverse()
 
         system_prompt = (
             "You are ResearchMind AI, a helpful research assistant. "
@@ -60,7 +65,7 @@ class RAGService:
 
         contents = []
         # We append history in Gemini format
-        for msg in messages_history[-10:]:
+        for msg in messages_history:
             role = "user" if msg.role == "user" else "model"
             contents.append({"role": role, "parts": [{"text": msg.content}]})
         
@@ -69,8 +74,11 @@ class RAGService:
         # 3. Generate response via Gemini API
         response_text = ""
         if self.gemini_key:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={self.gemini_key}"
-            headers = {"Content-Type": "application/json"}
+            url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+            headers = {
+                "Content-Type": "application/json",
+                "x-goog-api-key": self.gemini_key,
+            }
             data = {
                 "systemInstruction": {
                     "parts": [{"text": system_prompt}]
@@ -78,20 +86,35 @@ class RAGService:
                 "contents": contents
             }
             try:
-                res = requests.post(url, headers=headers, json=data)
+                res = requests.post(url, headers=headers, json=data, timeout=30)
                 res.raise_for_status()
                 res_json = res.json()
-                if "candidates" in res_json and len(res_json["candidates"]) > 0:
-                    response_text = res_json["candidates"][0]["content"]["parts"][0]["text"]
+            except requests.RequestException as exc:
+                status_code = exc.response.status_code if exc.response is not None else None
+                logger.warning(
+                    "Gemini chat request failed (%s, HTTP %s).",
+                    type(exc).__name__,
+                    status_code,
+                )
+                response_text = GEMINI_UNAVAILABLE_MESSAGE
+            else:
+                candidates = res_json.get("candidates") if isinstance(res_json, dict) else None
+                candidate = candidates[0] if isinstance(candidates, list) and candidates else None
+                content = candidate.get("content") if isinstance(candidate, dict) else None
+                parts = content.get("parts") if isinstance(content, dict) else None
+                generated_text = (
+                    parts[0].get("text")
+                    if isinstance(parts, list) and parts and isinstance(parts[0], dict)
+                    else None
+                )
+                if isinstance(generated_text, str) and generated_text:
+                    response_text = generated_text
                 else:
-                    response_text = "Sorry, I couldn't generate a response."
-            except Exception as e:
-                response_text = f"Error calling AI backend: {str(e)}\nResponse: {res.text if 'res' in locals() else ''}"
+                    logger.warning("Gemini chat response did not contain generated text.")
+                    response_text = GEMINI_UNAVAILABLE_MESSAGE
         else:
-            response_text = (
-                "GEMINI_API_KEY is missing. Here is a simulated response based on the paper context:\n\n"
-                f"Based on the paper abstract: \"{context_str[:200]}...\", your question is addressed. "
-            )
+            logger.warning("Gemini chat request skipped because the API key is not configured.")
+            response_text = GEMINI_UNAVAILABLE_MESSAGE
 
         # 4. Save messages to DB
         user_msg = models.ChatMessage(chat_id=chat_id, role="user", content=query)
