@@ -5,12 +5,13 @@ In production, this validates Clerk JWTs using the instance's JWKS.
 In development, an absent token can use a default dev user ID when verification
 configuration is incomplete. Production never bypasses authentication.
 """
+import ipaddress
 import logging
 from functools import lru_cache
 from urllib.parse import urlparse
 
 import jwt
-from fastapi import HTTPException, Header
+from fastapi import HTTPException, Header, Request
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -56,12 +57,29 @@ def _get_jwks_client(api_url: str, secret_key: str) -> jwt.PyJWKClient:
     )
 
 
-def get_current_user(authorization: str = Header(default=None)) -> str:
+def _is_loopback_request(request: Request) -> bool:
+    if request.client is None:
+        return False
+
+    try:
+        address = ipaddress.ip_address(request.client.host)
+    except ValueError:
+        return False
+
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    return address.is_loopback
+
+
+def get_current_user(
+    request: Request,
+    authorization: str = Header(default=None),
+) -> str:
     """
     Dependency that extracts user ID from the authorization header.
     
-    In development mode with incomplete Clerk credentials, returns a default
-    dev user ID so the API can be tested without authentication.
+    In development mode with incomplete Clerk credentials, requests from
+    loopback clients can use the default development user ID.
     """
     secret_configured = bool(settings.CLERK_SECRET_KEY) and not settings.CLERK_SECRET_KEY.startswith(
         "sk_test_..."
@@ -77,7 +95,9 @@ def get_current_user(authorization: str = Header(default=None)) -> str:
         raise HTTPException(status_code=503, detail="Application environment is invalid.")
 
     if settings.FLASK_ENV == "development" and not authorization and not jwt_configured:
-        return "dev-user-001"
+        if _is_loopback_request(request):
+            return "dev-user-001"
+        raise HTTPException(status_code=401, detail="Authorization header missing.")
     
     if not jwt_configured:
         raise HTTPException(status_code=503, detail="Clerk JWT authentication is not fully configured.")

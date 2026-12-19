@@ -7,6 +7,11 @@ from typing import List, Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
 
+
+class VectorServiceUnavailableError(RuntimeError):
+    pass
+
+
 class VectorService:
     def __init__(self):
         self.pc = None
@@ -130,6 +135,62 @@ class VectorService:
                 "score": match.get("score")
             })
             
+        return results
+
+    def query_papers_similar_chunks(
+        self,
+        paper_ids: List[str],
+        query: str,
+        user_id: str,
+        top_k: int = 5,
+    ) -> List[Dict[str, Any]]:
+        """Search selected paper namespaces and rank up to top_k matches per paper."""
+        if not self.pc or not self.index:
+            raise VectorServiceUnavailableError("Vector search is not configured.")
+
+        query_vector = self._get_embedding(query)
+        if query_vector is None:
+            raise VectorServiceUnavailableError("Query embedding is unavailable.")
+
+        results = []
+        for paper_id in paper_ids:
+            try:
+                response = self.index.query(
+                    namespace=paper_id,
+                    vector=query_vector,
+                    top_k=top_k,
+                    include_metadata=True,
+                    filter={"paper_id": paper_id, "user_id": user_id},
+                )
+            except Exception as exc:
+                logger.error(
+                    "Pinecone multi-paper query failed (%s).",
+                    type(exc).__name__,
+                )
+                raise VectorServiceUnavailableError("Vector search failed.") from None
+
+            matches = response.get("matches", []) if isinstance(response, dict) else []
+            for match in matches:
+                if not isinstance(match, dict):
+                    continue
+                metadata = match.get("metadata")
+                score = match.get("score")
+                if (
+                    not isinstance(metadata, dict)
+                    or not isinstance(metadata.get("text"), str)
+                    or not isinstance(score, (int, float))
+                ):
+                    continue
+                results.append(
+                    {
+                        "paper_id": paper_id,
+                        "chunk_id": metadata.get("chunk_id"),
+                        "text": metadata["text"],
+                        "score": float(score),
+                    }
+                )
+
+        results.sort(key=lambda result: result["score"], reverse=True)
         return results
 
     def delete_paper_vectors(self, paper_id: str) -> bool:

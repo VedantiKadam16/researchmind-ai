@@ -84,7 +84,10 @@ class ClerkJwtValidationTests(unittest.TestCase):
                 CLERK_JWT_ISSUER=self.issuer,
                 CLERK_JWT_AUDIENCE=self.audience,
             ):
-                return get_current_user(f"Bearer {token}")
+                return get_current_user(
+                    Mock(client=Mock(host="203.0.113.10")),
+                    f"Bearer {token}",
+                )
 
     def test_jwks_client_uses_clerk_backend_api_and_bearer_secret(self):
         auth_module._get_jwks_client.cache_clear()

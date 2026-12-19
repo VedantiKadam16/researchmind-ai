@@ -4,10 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useAuth, UserButton } from "@clerk/nextjs";
-import { 
-  ArrowLeft, Brain, Send, Loader2, Sparkles, MessageSquare, 
-  BookOpen, EyeOff, CheckCircle2, ChevronRight, FileText 
-} from "lucide-react";
+import { ArrowLeft, Brain, Download, Send, Loader2, Sparkles, MessageSquare } from "lucide-react";
 
 interface Paper {
   id: string;
@@ -24,6 +21,17 @@ interface Message {
   content: string;
 }
 
+interface ChatSession {
+  id: string;
+  messages?: Message[];
+}
+
+interface ChatSource {
+  text: string;
+  chunk_id?: number;
+  score?: number;
+}
+
 interface AgentAnalysis {
   summary: string;
   research_gaps: string;
@@ -31,8 +39,19 @@ interface AgentAnalysis {
   recommendations: Array<{ title: string; reason: string }>;
 }
 
+type AnalysisResult =
+  | { status: "pending" }
+  | { status: "ready"; analysis: AgentAnalysis };
+
+type CitationStyle = "apa" | "mla" | "ieee" | "chicago";
+
+interface FormattedCitation {
+  raw_reference: string;
+  formatted_citation: string;
+}
+
 export default function PaperWorkspace() {
-  const { id } = useParams() as { id: string };
+  const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const { getToken, isLoaded, userId } = useAuth();
   
@@ -44,12 +63,18 @@ export default function PaperWorkspace() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [query, setQuery] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
-  const [chatSources, setChatSources] = useState<any[]>([]);
+  const [chatSources, setChatSources] = useState<ChatSource[]>([]);
 
   // Agent analyses state
   const [analysis, setAnalysis] = useState<AgentAnalysis | null>(null);
   const [analysisPending, setAnalysisPending] = useState(true);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [exportLoading, setExportLoading] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [citationStyle, setCitationStyle] = useState<CitationStyle>("apa");
+  const [citations, setCitations] = useState<FormattedCitation[]>([]);
+  const [citationLoading, setCitationLoading] = useState(false);
+  const [citationError, setCitationError] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -60,87 +85,102 @@ export default function PaperWorkspace() {
   }, [messages]);
 
   // Fetch paper details & initialize chat session
-  const initializeWorkspace = useCallback(async () => {
-    try {
-      const token = await getToken();
-      if (!token) return;
-
-      // 1. Fetch paper metadata
-      const paperRes = await fetch(`${apiBaseUrl}/api/v1/papers/${id}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (!paperRes.ok) throw new Error("Could not find paper details");
-      const paperData = await paperRes.json();
-      setPaper(paperData);
-
-      // 2. Fetch existing chats or create a new one
-      const chatsRes = await fetch(`${apiBaseUrl}/api/v1/chats/paper/${id}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (chatsRes.ok) {
-        const chats = await chatsRes.json();
-        if (chats.length > 0) {
-          setChatId(chats[0].id);
-          // Set initial chat messages
-          setMessages(chats[0].messages || []);
-        } else {
-          // Create new chat
-          const createChatRes = await fetch(`${apiBaseUrl}/api/v1/chats/`, {
-            method: "POST",
-            headers: { 
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${token}` 
-            },
-            body: JSON.stringify({ paper_id: id, title: `Chat - ${paperData.filename.slice(0, 30)}` })
-          });
-          if (createChatRes.ok) {
-            const newChat = await createChatRes.json();
-            setChatId(newChat.id);
-            setMessages([]);
-          }
-        }
-      }
-    } catch (err: any) {
-      console.error(err);
-      router.push("/dashboard");
+  const loadWorkspace = useCallback(async () => {
+    const token = await getToken();
+    if (!token) {
+      throw new Error("Your sign-in session has expired.");
     }
-  }, [id, getToken, apiBaseUrl, router]);
 
-  // Fetch agent analysis (with polling)
-  const fetchAnalysis = useCallback(async () => {
-    try {
-      const token = await getToken();
-      if (!token) return;
+    const headers = { Authorization: `Bearer ${token}` };
+    const paperRes = await fetch(`${apiBaseUrl}/api/v1/papers/${id}`, { headers });
+    if (!paperRes.ok) throw new Error("Could not find paper details");
+    const paperData = (await paperRes.json()) as Paper;
 
-      const analysisRes = await fetch(`${apiBaseUrl}/api/v1/agents/analysis/${id}`, {
-        headers: { Authorization: `Bearer ${token}` }
+    const chatsRes = await fetch(`${apiBaseUrl}/api/v1/chats/paper/${id}`, { headers });
+    if (!chatsRes.ok) throw new Error("Could not load paper chats");
+    const chats = (await chatsRes.json()) as ChatSession[];
+    let chat = chats[0];
+
+    if (!chat) {
+      const createChatRes = await fetch(`${apiBaseUrl}/api/v1/chats/`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          paper_id: id,
+          title: `Chat - ${paperData.filename.slice(0, 30)}`,
+        }),
       });
-
-      if (analysisRes.status === 202) {
-        // Asynchronous agent review processing is still running
-        setAnalysisPending(true);
-        // Poll again in 5 seconds
-        setTimeout(fetchAnalysis, 5000);
-      } else if (analysisRes.status === 200) {
-        const data = await analysisRes.json();
-        setAnalysis(data);
-        setAnalysisPending(false);
-      } else {
-        throw new Error("Could not fetch analysis");
-      }
-    } catch (err: any) {
-      console.error(err);
-      setAnalysisError("Agent analysis could not be retrieved.");
-      setAnalysisPending(false);
+      if (!createChatRes.ok) throw new Error("Could not create a chat for this paper");
+      chat = (await createChatRes.json()) as ChatSession;
     }
+
+    return { paper: paperData, chat };
+  }, [id, getToken, apiBaseUrl]);
+
+  const loadAnalysis = useCallback(async (): Promise<AnalysisResult> => {
+    const token = await getToken();
+    if (!token) {
+      throw new Error("Your sign-in session has expired.");
+    }
+
+    const analysisRes = await fetch(`${apiBaseUrl}/api/v1/agents/analysis/${id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (analysisRes.status === 202) return { status: "pending" };
+    if (!analysisRes.ok) throw new Error("Could not fetch analysis");
+    return {
+      status: "ready",
+      analysis: (await analysisRes.json()) as AgentAnalysis,
+    };
   }, [id, getToken, apiBaseUrl]);
 
   useEffect(() => {
-    if (isLoaded && userId) {
-      initializeWorkspace();
-      fetchAnalysis();
-    }
-  }, [isLoaded, userId, initializeWorkspace, fetchAnalysis]);
+    if (!isLoaded || !userId) return;
+
+    let active = true;
+    let retryTimer: ReturnType<typeof setTimeout>;
+
+    const initialize = async () => {
+      try {
+        const workspace = await loadWorkspace();
+        if (!active) return;
+        setPaper(workspace.paper);
+        setChatId(workspace.chat.id);
+        setMessages(workspace.chat.messages || []);
+      } catch (error: unknown) {
+        console.error(error);
+        if (active) router.push("/dashboard");
+      }
+    };
+
+    const pollAnalysis = async () => {
+      try {
+        const result = await loadAnalysis();
+        if (!active) return;
+        if (result.status === "pending") {
+          retryTimer = setTimeout(() => void pollAnalysis(), 5000);
+          return;
+        }
+        setAnalysis(result.analysis);
+        setAnalysisPending(false);
+      } catch (error: unknown) {
+        console.error(error);
+        if (!active) return;
+        setAnalysisError("Paper analysis could not be retrieved.");
+        setAnalysisPending(false);
+      }
+    };
+
+    void initialize();
+    void pollAnalysis();
+    return () => {
+      active = false;
+      clearTimeout(retryTimer);
+    };
+  }, [isLoaded, userId, loadWorkspace, loadAnalysis, router]);
 
   // Send message
   const handleSendMessage = async (e: React.FormEvent) => {
@@ -154,6 +194,9 @@ export default function PaperWorkspace() {
 
     try {
       const token = await getToken();
+      if (!token) {
+        throw new Error("Your sign-in session has expired. Please sign in again.");
+      }
       const res = await fetch(`${apiBaseUrl}/api/v1/chats/${chatId}/query`, {
         method: "POST",
         headers: {
@@ -165,7 +208,7 @@ export default function PaperWorkspace() {
 
       if (!res.ok) throw new Error("Failed to send message");
       
-      const data = await res.json();
+      const data = (await res.json()) as { response: string; sources?: ChatSource[] };
       setMessages(prev => [...prev, { role: "assistant", content: data.response }]);
       setChatSources(data.sources || []);
     } catch (err) {
@@ -176,11 +219,63 @@ export default function PaperWorkspace() {
     }
   };
 
+  const handleExportAnalysis = async () => {
+    setExportLoading(true);
+    setExportError(null);
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Authentication required.");
+      const response = await fetch(`${apiBaseUrl}/api/v1/papers/${id}/export`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error("Analysis export is unavailable.");
+
+      const fileUrl = window.URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = fileUrl;
+      link.download = "researchmind-analysis.md";
+      link.click();
+      window.URL.revokeObjectURL(fileUrl);
+    } catch {
+      setExportError("Could not export the analysis. It may still be generating.");
+    } finally {
+      setExportLoading(false);
+    }
+  };
+
+  const handleFormatCitations = async () => {
+    setCitationLoading(true);
+    setCitationError(null);
+    setCitations([]);
+    try {
+      const token = await getToken();
+      if (!token) throw new Error("Authentication required.");
+      const response = await fetch(`${apiBaseUrl}/api/v1/papers/${id}/citations`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ style: citationStyle }),
+      });
+      if (!response.ok) throw new Error("Citation formatting is unavailable.");
+      const result = (await response.json()) as { citations: FormattedCitation[] };
+      setCitations(result.citations);
+      if (result.citations.length === 0) {
+        setCitationError("No bibliography section was found in this paper.");
+      }
+    } catch {
+      setCitationError("Could not format citations. Check the paper and AI service configuration.");
+    } finally {
+      setCitationLoading(false);
+    }
+  };
+
   if (!paper) {
     return (
       <div className="flex flex-col items-center justify-center min-h-screen bg-slate-950 text-slate-500 gap-2">
         <Loader2 className="w-8 h-8 animate-spin text-violet-500" />
-        Initialising RAG agent workspace...
+        Loading paper workspace...
       </div>
     );
   }
@@ -207,6 +302,15 @@ export default function PaperWorkspace() {
         </div>
 
         <div className="flex items-center gap-4">
+          <button
+            type="button"
+            onClick={handleExportAnalysis}
+            disabled={!analysis || analysisPending || exportLoading}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 px-3 py-2 text-xs text-slate-300 transition-colors hover:border-violet-700 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {exportLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+            Export analysis
+          </button>
           <UserButton />
         </div>
       </header>
@@ -219,10 +323,10 @@ export default function PaperWorkspace() {
           <div className="p-4 border-b border-slate-900 bg-slate-900/10 flex items-center justify-between flex-shrink-0">
             <span className="text-xs font-semibold text-slate-300 flex items-center gap-2">
               <MessageSquare className="w-4 h-4 text-cyan-400" />
-              High-Fidelity RAG Chat
+              Paper-focused chat
             </span>
             <span className="text-[10px] text-slate-500">
-              Grounded in paper context
+              Uses retrieved paper passages when available
             </span>
           </div>
 
@@ -271,7 +375,8 @@ export default function PaperWorkspace() {
               <span className="font-semibold">References matched:</span>
               {chatSources.map((src, i) => (
                 <span key={i} className="bg-slate-900 border border-slate-800 px-1.5 py-0.5 rounded text-slate-400" title={src.text}>
-                  Chunk {src.chunk_id} ({Math.round(src.score * 100)}%)
+                  Chunk {src.chunk_id ?? i + 1}
+                  {typeof src.score === "number" && ` (${Math.round(src.score * 100)}%)`}
                 </span>
               ))}
             </div>
@@ -324,9 +429,9 @@ export default function PaperWorkspace() {
             {analysisPending ? (
               <div className="flex flex-col items-center justify-center h-full text-center text-slate-500 gap-3">
                 <Loader2 className="w-8 h-8 animate-spin text-violet-500" />
-                <h4 className="font-semibold text-slate-300 text-sm">Collaborative AI Agent Session Active</h4>
+                <h4 className="font-semibold text-slate-300 text-sm">Preparing paper analysis</h4>
                 <p className="text-[11px] text-slate-500 max-w-xs leading-relaxed">
-                  Our Summarizer, Research Gap Critic, and Literature Review agents are parsing sections of the paper. This takes about 10-15 seconds.
+                  Summary, research-gap, and literature analysis may take a little while.
                 </p>
               </div>
             ) : analysisError ? (
@@ -383,6 +488,46 @@ export default function PaperWorkspace() {
                 )}
               </div>
             )}
+            <section className="mt-8 rounded-2xl border border-slate-900/60 bg-slate-900/20 p-5">
+              <h3 className="mb-2 font-semibold text-slate-100">Citation formatting</h3>
+              <p className="mb-4 text-xs text-slate-500">
+                Extracts references from this PDF and formats entries with AI. Review each citation before use.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <label htmlFor="citation-style" className="sr-only">Citation style</label>
+                <select
+                  id="citation-style"
+                  value={citationStyle}
+                  onChange={(event) => setCitationStyle(event.target.value as CitationStyle)}
+                  className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs text-slate-200"
+                >
+                  <option value="apa">APA</option>
+                  <option value="mla">MLA</option>
+                  <option value="ieee">IEEE</option>
+                  <option value="chicago">Chicago</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleFormatCitations}
+                  disabled={citationLoading}
+                  className="rounded-lg bg-cyan-700 px-3 py-2 text-xs font-medium text-white hover:bg-cyan-600 disabled:opacity-50"
+                >
+                  {citationLoading ? "Formatting..." : "Extract and format"}
+                </button>
+              </div>
+              {citationError && <p role="alert" className="mt-3 text-xs text-amber-300">{citationError}</p>}
+              {citations.length > 0 && (
+                <ol className="mt-4 space-y-3">
+                  {citations.map((citation, index) => (
+                    <li key={`${citation.raw_reference}-${index}`} className="border-t border-slate-800 pt-3">
+                      <p className="text-sm text-slate-200">{citation.formatted_citation}</p>
+                      <p className="mt-1 text-xs text-slate-500">Source: {citation.raw_reference}</p>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </section>
+            {exportError && <p role="alert" className="mt-3 text-xs text-amber-300">{exportError}</p>}
           </div>
         </div>
 

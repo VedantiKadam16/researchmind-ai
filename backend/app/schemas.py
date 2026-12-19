@@ -1,5 +1,5 @@
-from pydantic import BaseModel, Field
-from typing import List, Dict, Any, Optional
+from pydantic import BaseModel, Field, field_validator
+from typing import List, Dict, Any, Literal, Optional
 from datetime import datetime
 
 # Chat Message schemas
@@ -82,3 +82,72 @@ class ChatQuery(BaseModel):
 class ChatResponse(BaseModel):
     response: str
     sources: List[Dict[str, Any]]
+
+
+class SelectedPaperIds(BaseModel):
+    paper_ids: List[str] = Field(min_length=1, max_length=20)
+
+    @field_validator("paper_ids")
+    @classmethod
+    def require_distinct_paper_ids(cls, value: List[str]) -> List[str]:
+        if any(not paper_id.strip() for paper_id in value):
+            raise ValueError("Paper IDs must not be empty.")
+        if len(set(value)) != len(value):
+            raise ValueError("Paper IDs must be unique.")
+        return value
+
+
+class SelectedPaperQuery(SelectedPaperIds):
+    query: str = Field(min_length=1, max_length=1000)
+
+    @field_validator("query")
+    @classmethod
+    def normalize_query(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Search query must contain non-whitespace characters.")
+        return normalized
+
+
+class PaperSearchRequest(SelectedPaperQuery):
+    top_k: int = Field(default=5, ge=1, le=10)
+
+
+class MultiPaperQuestionRequest(SelectedPaperQuery):
+    pass
+
+
+class PaperComparisonRequest(SelectedPaperIds):
+    paper_ids: List[str] = Field(min_length=2, max_length=5)
+
+
+class CitationFormattingRequest(BaseModel):
+    style: Literal["apa", "mla", "ieee", "chicago"] = "apa"
+
+
+class FormattedCitation(BaseModel):
+    raw_reference: str
+    formatted_citation: str
+
+
+class CitationFormattingResponse(BaseModel):
+    style: Literal["apa", "mla", "ieee", "chicago"]
+    citations: List[FormattedCitation]
+
+
+class PaperSearchResult(BaseModel):
+    paper_id: str
+    title: str | None
+    filename: str
+    chunk_id: int | None
+    text: str
+    score: float
+
+
+class PaperSearchResponse(BaseModel):
+    results: List[PaperSearchResult]
+
+
+class MultiPaperAnswerResponse(BaseModel):
+    response: str
+    sources: List[PaperSearchResult]

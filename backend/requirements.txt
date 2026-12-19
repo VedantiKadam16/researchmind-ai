@@ -4,12 +4,9 @@ sqlalchemy
 psycopg2-binary
 pinecone
 boto3
-openai
 pymupdf
 python-multipart
 python-dotenv
 pydantic
-pydantic-settings
 requests
-google-generativeai
 PyJWT[crypto]

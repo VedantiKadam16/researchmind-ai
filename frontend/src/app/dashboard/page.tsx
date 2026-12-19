@@ -3,10 +3,11 @@
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useAuth, UserButton } from "@clerk/nextjs";
-import { 
-  FileText, Upload, Trash2, ArrowRight, Brain, 
-  Loader2, LogOut, CheckCircle, RefreshCw 
+import {
+  FileText, Upload, Trash2, ArrowRight, Brain, Loader2, RefreshCw
 } from "lucide-react";
+
+const MAX_PDF_UPLOAD_BYTES = 25 * 1024 * 1024;
 
 interface Paper {
   id: string;
@@ -17,6 +18,10 @@ interface Paper {
   word_count: number;
   char_count: number;
   created_at: string;
+}
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
 }
 
 export default function Dashboard() {
@@ -30,38 +35,54 @@ export default function Dashboard() {
 
   const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
-  // Fetch papers
+  const loadPapers = useCallback(async (): Promise<Paper[]> => {
+    const token = await getToken();
+    if (!token) throw new Error("Your sign-in session has expired.");
+
+    const response = await fetch(`${apiBaseUrl}/api/v1/papers/`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) throw new Error("Failed to fetch papers");
+    return (await response.json()) as Paper[];
+  }, [getToken, apiBaseUrl]);
+
   const fetchPapers = useCallback(async () => {
     try {
-      setError(null);
-      const token = await getToken();
-      if (!token) return;
-
-      const response = await fetch(`${apiBaseUrl}/api/v1/papers/`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-      if (!response.ok) {
-        throw new Error("Failed to fetch papers");
-      }
-
-      const data = await response.json();
+      const data = await loadPapers();
       setPapers(data);
-    } catch (err: any) {
-      console.error(err);
+      setError(null);
+    } catch (error: unknown) {
+      console.error(error);
       setError("Could not load your research workspace. Check backend connection.");
     } finally {
       setLoading(false);
     }
-  }, [getToken, apiBaseUrl]);
+  }, [loadPapers]);
 
   useEffect(() => {
-    if (isLoaded && userId) {
-      fetchPapers();
-    }
-  }, [isLoaded, userId, fetchPapers]);
+    if (!isLoaded || !userId) return;
+
+    let active = true;
+    void loadPapers()
+      .then((data) => {
+        if (!active) return;
+        setPapers(data);
+        setError(null);
+      })
+      .catch((error: unknown) => {
+        console.error(error);
+        if (active) {
+          setError("Could not load your research workspace. Check backend connection.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isLoaded, userId, loadPapers]);
 
   // Handle Drag and Drop
   const handleDrag = (e: React.DragEvent) => {
@@ -75,17 +96,24 @@ export default function Dashboard() {
   };
 
   const uploadFile = async (file: File) => {
-    if (!file || file.type !== "application/pdf") {
+    if (!file || !file.name.toLowerCase().endsWith(".pdf")) {
       setError("Please drop/select a valid PDF document.");
+      return;
+    }
+    if (file.size > MAX_PDF_UPLOAD_BYTES) {
+      setError("PDF files must be 25 MiB or smaller.");
       return;
     }
 
     setUploading(true);
-    setUploadStatus("Uploading PDF to cloud storage...");
+    setUploadStatus("Uploading PDF...");
     setError(null);
 
     try {
       const token = await getToken();
+      if (!token) {
+        throw new Error("Your sign-in session has expired. Please sign in again.");
+      }
       const formData = new FormData();
       formData.append("file", file);
 
@@ -98,19 +126,26 @@ export default function Dashboard() {
       });
 
       if (!response.ok) {
-        const errData = await response.json();
-        throw new Error(errData.detail || "Upload failed");
+        const message =
+          response.status === 400
+            ? "Only PDF files are supported."
+            : response.status === 413
+              ? "PDF files must be 25 MiB or smaller."
+              : response.status === 422
+                ? "Unable to process this PDF. Check the file and try again."
+                : "Upload failed. Please try again.";
+        throw new Error(message);
       }
 
-      setUploadStatus("Processing PDF text & initializing AI agent workspace...");
+      setUploadStatus("Processing PDF text and preparing its analysis...");
       // Delay slightly for backend background tasks to start
       await new Promise(r => setTimeout(r, 2000));
       
       setUploadStatus("Done!");
       await fetchPapers();
-    } catch (err: any) {
-      console.error(err);
-      setError(err.message || "An error occurred during file upload");
+    } catch (error: unknown) {
+      console.error(error);
+      setError(getErrorMessage(error, "An error occurred during file upload."));
     } finally {
       setUploading(false);
       setUploadStatus("");
@@ -131,6 +166,7 @@ export default function Dashboard() {
   const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       uploadFile(e.target.files[0]);
+      e.target.value = "";
     }
   };
 
@@ -143,6 +179,9 @@ export default function Dashboard() {
 
     try {
       const token = await getToken();
+      if (!token) {
+        throw new Error("Your sign-in session has expired. Please sign in again.");
+      }
       const response = await fetch(`${apiBaseUrl}/api/v1/papers/${paperId}`, {
         method: "DELETE",
         headers: {
@@ -155,9 +194,9 @@ export default function Dashboard() {
       }
 
       setPapers(prev => prev.filter(p => p.id !== paperId));
-    } catch (err: any) {
-      console.error(err);
-      alert("Error deleting paper: " + err.message);
+    } catch (error: unknown) {
+      console.error(error);
+      alert(`Error deleting paper: ${getErrorMessage(error, "Please try again.")}`);
     }
   };
 
@@ -178,6 +217,12 @@ export default function Dashboard() {
           </div>
           
           <div className="flex items-center gap-4">
+            <Link
+              href="/research"
+              className="text-xs text-slate-400 transition-colors hover:text-violet-300"
+            >
+              Research tools
+            </Link>
             <button 
               onClick={fetchPapers} 
               className="p-1.5 text-slate-400 hover:text-slate-200 transition-colors"
@@ -198,7 +243,7 @@ export default function Dashboard() {
           <div className="bg-slate-900/40 border border-slate-900 rounded-2xl p-6">
             <h2 className="font-semibold text-slate-200 mb-2">Upload Research Document</h2>
             <p className="text-slate-400 text-xs mb-4">
-              Upload PDF papers to trigger parsing, vector embeddings creation, and multi-agent SaaS summary analytics.
+              Upload a PDF to extract its text and prepare it for analysis and paper-focused chat.
             </p>
 
             {/* Drag and Drop Zone */}
@@ -229,7 +274,7 @@ export default function Dashboard() {
                   {uploading ? "Processing..." : "Select PDF File"}
                 </span>
                 <span className="text-[10px] text-slate-500 mt-1">
-                  or drag and drop PDF here
+                  PDF up to 25 MiB · drag and drop or select
                 </span>
               </label>
             </div>
