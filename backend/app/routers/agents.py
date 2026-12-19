@@ -3,8 +3,79 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app import models, schemas
 from app.auth import get_current_user
+from app.services.rag_service import RAGServiceUnavailableError, rag_service
+from app.services.vector_service import VectorServiceUnavailableError
 
 router = APIRouter(prefix="/agents", tags=["agents"])
+
+
+def _attach_paper_metadata(result: dict, papers: list[models.Paper]) -> dict:
+    papers_by_id = {paper.id: paper for paper in papers}
+    result["sources"] = [
+        {
+            **source,
+            "title": papers_by_id[source["paper_id"]].title,
+            "filename": papers_by_id[source["paper_id"]].filename,
+        }
+        for source in result["sources"]
+    ]
+    return result
+
+
+@router.post("/ask", response_model=schemas.MultiPaperAnswerResponse)
+def ask_across_papers(
+    payload: schemas.MultiPaperQuestionRequest,
+    db: Session = Depends(get_db),
+    current_user_id: str = Depends(get_current_user),
+):
+    papers = db.query(models.Paper).filter(
+        models.Paper.user_id == current_user_id,
+        models.Paper.id.in_(payload.paper_ids),
+    ).all()
+    if len(papers) != len(payload.paper_ids):
+        raise HTTPException(status_code=404, detail="One or more papers were not found.")
+
+    try:
+        answer = rag_service.answer_across_papers(
+            query=payload.query,
+            paper_ids=payload.paper_ids,
+            user_id=current_user_id,
+        )
+    except (RAGServiceUnavailableError, VectorServiceUnavailableError):
+        raise HTTPException(
+            status_code=503,
+            detail="Multi-paper question answering is temporarily unavailable.",
+        ) from None
+
+    return _attach_paper_metadata(answer, papers)
+
+
+@router.post("/compare", response_model=schemas.MultiPaperAnswerResponse)
+def compare_selected_papers(
+    payload: schemas.PaperComparisonRequest,
+    db: Session = Depends(get_db),
+    current_user_id: str = Depends(get_current_user),
+):
+    papers = db.query(models.Paper).filter(
+        models.Paper.user_id == current_user_id,
+        models.Paper.id.in_(payload.paper_ids),
+    ).all()
+    if len(papers) != len(payload.paper_ids):
+        raise HTTPException(status_code=404, detail="One or more papers were not found.")
+
+    try:
+        comparison = rag_service.compare_papers(
+            paper_ids=payload.paper_ids,
+            user_id=current_user_id,
+        )
+    except (RAGServiceUnavailableError, VectorServiceUnavailableError):
+        raise HTTPException(
+            status_code=503,
+            detail="Paper comparison is temporarily unavailable.",
+        ) from None
+
+    return _attach_paper_metadata(comparison, papers)
+
 
 @router.get("/analysis/{paper_id}", response_model=schemas.PaperAnalysisOut)
 def get_paper_analysis(

@@ -1,11 +1,25 @@
 from contextlib import asynccontextmanager
+import logging
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from app.config import settings
 from app.database import engine, Base
 from app.routers import pdf, chat, agents
+
+logger = logging.getLogger(__name__)
+
+
+def _check_database_connection() -> None:
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except SQLAlchemyError as exc:
+        logger.error("Database health check failed (%s).", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Service is temporarily unavailable.") from None
 
 
 @asynccontextmanager
@@ -39,7 +53,14 @@ app.include_router(agents.router, prefix=settings.API_V1_STR)
 
 @app.get("/")
 def read_root():
+    _check_database_connection()
     return {"status": "healthy", "service": settings.PROJECT_NAME}
+
+
+@app.get("/health")
+def health_check():
+    _check_database_connection()
+    return {"status": "healthy"}
 
 if __name__ == "__main__":
     uvicorn.run("main:app", host=settings.HOST, port=settings.PORT, reload=True)

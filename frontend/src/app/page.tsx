@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, Brain, FileText, Sparkles, MessageSquare, Database } from "lucide-react";
+import { ArrowRight, Brain, FileText, Sparkles, MessageSquare } from "lucide-react";
 
 export default function Home() {
   return (
@@ -39,18 +39,18 @@ export default function Home() {
       {/* Hero Section */}
       <main className="flex-1 relative z-10 max-w-7xl w-full mx-auto px-6 py-20 flex flex-col items-center justify-center text-center">
         <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-violet-950/30 border border-violet-800/30 rounded-full text-xs text-violet-400 mb-6 animate-pulse">
-          <Sparkles className="w-3.5 h-3.5" /> Introducing Production SaaS Mode
+          <Sparkles className="w-3.5 h-3.5" /> AI-assisted research workspace
         </div>
         
         <h1 className="text-4xl sm:text-6xl font-extrabold tracking-tight max-w-3xl leading-[1.15] mb-6">
-          Analyze Research Papers with a{" "}
+          Explore research papers with{" "}
           <span className="bg-gradient-to-r from-violet-400 via-fuchsia-400 to-cyan-400 bg-clip-text text-transparent">
-            Multi-Agent AI Team
+            AI-assisted analysis
           </span>
         </h1>
         
         <p className="text-lg text-slate-400 max-w-2xl mb-10 leading-relaxed">
-          Upload any PDF. Our specialized AI agents collaborate to extract key insights, summarize structures, identify research gaps, and let you chat with the paper using high-fidelity RAG.
+          Upload a research PDF to extract its text, generate a summary and research-gap analysis, and ask questions using retrieved paper context.
         </p>
 
         <div className="flex flex-col sm:flex-row gap-4 mb-20">
@@ -71,7 +71,7 @@ export default function Home() {
         {/* Feature Grid */}
         <section id="features" className="w-full pt-16 border-t border-slate-900">
           <h2 className="text-2xl sm:text-3xl font-bold mb-12 bg-gradient-to-r from-slate-200 to-slate-400 bg-clip-text text-transparent">
-            Engineered for Production-Grade Research
+            Tools for reading and understanding papers
           </h2>
           
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8 text-left">
@@ -82,7 +82,7 @@ export default function Home() {
               </div>
               <h3 className="font-semibold text-lg mb-2 text-slate-200">PDF Processing Pipeline</h3>
               <p className="text-slate-400 text-sm leading-relaxed">
-                Asynchronous PDF extraction, clean token parsing, and automated metadata identification powered by PyMuPDF.
+                PDF text extraction and metadata detection powered by PyMuPDF.
               </p>
             </div>
 
@@ -93,7 +93,7 @@ export default function Home() {
               </div>
               <h3 className="font-semibold text-lg mb-2 text-slate-200">Contextual RAG Chat</h3>
               <p className="text-slate-400 text-sm leading-relaxed">
-                OpenAI text embeddings paired with Pinecone vector indices to deliver zero-leakage, context-grounded conversational answers.
+                Gemini embeddings and Pinecone retrieval provide relevant passages for paper-focused chat when configured.
               </p>
             </div>
 
@@ -104,7 +104,7 @@ export default function Home() {
               </div>
               <h3 className="font-semibold text-lg mb-2 text-slate-200">Multi-Agent Analyses</h3>
               <p className="text-slate-400 text-sm leading-relaxed">
-                Independent AI agents coordinate to generate detailed literature reviews, spot methodological gaps, and propose related study recommendations.
+                Gemini-powered analysis generates summaries, research gaps, literature context, and recommendations.
               </p>
             </div>
           </div>
@@ -115,11 +115,6 @@ export default function Home() {
       <footer className="border-t border-slate-900/80 bg-slate-950 py-8">
         <div className="max-w-7xl mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <div>© {new Date().getFullYear()} ResearchMind AI. All rights reserved.</div>
-          <div className="flex gap-6">
-            <a href="#" className="hover:text-slate-400">Privacy Policy</a>
-            <a href="#" className="hover:text-slate-400">Terms of Service</a>
-            <a href="#" className="hover:text-slate-400">API Documentation</a>
-          </div>
         </div>
       </footer>
     </div>

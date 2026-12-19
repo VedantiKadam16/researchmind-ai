@@ -117,6 +117,22 @@ class UploadReliabilityTests(unittest.TestCase):
         self.assertEqual(raised.exception.detail, "Unable to process the uploaded PDF.")
         self.assertNotIn("private parser detail", str(captured.output))
 
+    def test_upload_rejects_files_over_size_limit_before_processing(self):
+        upload = UploadFile(filename="large.pdf", file=io.BytesIO(b"123456789"))
+        db = self.FakeDatabase()
+        with patch.object(pdf_router, "MAX_PDF_UPLOAD_BYTES", 8):
+            with patch.object(PDFProcessor, "extract_text_and_metadata") as extract:
+                with self.assertRaises(HTTPException) as raised:
+                    pdf_router.upload_paper(Mock(), upload, db, "user-test")
+
+        self.assertEqual(raised.exception.status_code, 413)
+        self.assertEqual(
+            raised.exception.detail,
+            "PDF exceeds the maximum upload size of 25 MiB.",
+        )
+        extract.assert_not_called()
+        self.assertIsNone(db.paper)
+
     def test_background_analysis_failure_is_logged_and_session_rolled_back(self):
         session = Mock()
         with patch("app.routers.pdf.orchestrator_agent.analyze_paper", side_effect=RuntimeError("private")):

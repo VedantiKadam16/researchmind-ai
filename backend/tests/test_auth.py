@@ -1,13 +1,17 @@
 import importlib
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 
 import app.auth as auth_module
 import app.config as config_module
 from app.auth import get_current_user
+
+
+def request_from(host):
+    return Mock(client=Mock(host=host))
 
 
 class AuthenticationConfigurationTests(unittest.TestCase):
@@ -26,7 +30,7 @@ class AuthenticationConfigurationTests(unittest.TestCase):
                     CLERK_SECRET_KEY="",
                 ):
                     with self.assertRaises(HTTPException) as raised:
-                        get_current_user()
+                        get_current_user(request_from("203.0.113.10"))
 
             self.assertEqual(raised.exception.status_code, 503)
 
@@ -38,7 +42,10 @@ class AuthenticationConfigurationTests(unittest.TestCase):
             CLERK_JWT_AUDIENCE="",
             CLERK_SECRET_KEY="",
         ):
-            self.assertEqual(get_current_user(None), "dev-user-001")
+            self.assertEqual(
+                get_current_user(request_from("127.0.0.1"), None),
+                "dev-user-001",
+            )
 
     def test_development_with_incomplete_clerk_credentials_uses_dev_user(self):
         with patch.multiple(
@@ -48,7 +55,37 @@ class AuthenticationConfigurationTests(unittest.TestCase):
             CLERK_JWT_AUDIENCE="",
             CLERK_SECRET_KEY="",
         ):
-            self.assertEqual(get_current_user(None), "dev-user-001")
+            self.assertEqual(
+                get_current_user(request_from("::1"), None),
+                "dev-user-001",
+            )
+
+    def test_development_without_clerk_credentials_rejects_network_clients(self):
+        with patch.multiple(
+            auth_module.settings,
+            FLASK_ENV="development",
+            CLERK_JWT_ISSUER="",
+            CLERK_JWT_AUDIENCE="",
+            CLERK_SECRET_KEY="",
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                get_current_user(request_from("203.0.113.10"), None)
+
+        self.assertEqual(raised.exception.status_code, 401)
+        self.assertEqual(raised.exception.detail, "Authorization header missing.")
+
+    def test_development_without_clerk_credentials_rejects_missing_client(self):
+        with patch.multiple(
+            auth_module.settings,
+            FLASK_ENV="development",
+            CLERK_JWT_ISSUER="",
+            CLERK_JWT_AUDIENCE="",
+            CLERK_SECRET_KEY="",
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                get_current_user(Mock(client=None), None)
+
+        self.assertEqual(raised.exception.status_code, 401)
 
     def test_production_without_clerk_credentials_fails_closed(self):
         with patch.multiple(
@@ -59,7 +96,7 @@ class AuthenticationConfigurationTests(unittest.TestCase):
             CLERK_SECRET_KEY="",
         ):
             with self.assertRaises(HTTPException) as raised:
-                get_current_user()
+                get_current_user(request_from("203.0.113.10"))
 
         self.assertEqual(raised.exception.status_code, 503)
 
@@ -72,7 +109,7 @@ class AuthenticationConfigurationTests(unittest.TestCase):
             CLERK_SECRET_KEY="",
         ):
             with self.assertRaises(HTTPException) as raised:
-                get_current_user()
+                get_current_user(request_from("203.0.113.10"))
 
         self.assertEqual(raised.exception.status_code, 503)
 
@@ -85,7 +122,7 @@ class AuthenticationConfigurationTests(unittest.TestCase):
             CLERK_SECRET_KEY="",
         ):
             with self.assertRaises(HTTPException) as raised:
-                get_current_user()
+                get_current_user(request_from("203.0.113.10"))
 
         self.assertEqual(raised.exception.status_code, 503)
 
@@ -99,7 +136,7 @@ class AuthenticationConfigurationTests(unittest.TestCase):
             CLERK_SECRET_KEY="sk_test_secret",
         ):
             with self.assertRaises(HTTPException) as raised:
-                get_current_user(None)
+                get_current_user(request_from("203.0.113.10"), None)
 
         self.assertEqual(raised.exception.status_code, 503)
 
@@ -113,7 +150,7 @@ class AuthenticationConfigurationTests(unittest.TestCase):
             CLERK_SECRET_KEY="sk_test_secret",
         ):
             with self.assertRaises(HTTPException) as raised:
-                get_current_user(None)
+                get_current_user(request_from("203.0.113.10"), None)
 
         self.assertEqual(raised.exception.status_code, 401)
 
@@ -127,7 +164,7 @@ class AuthenticationConfigurationTests(unittest.TestCase):
             CLERK_SECRET_KEY="sk_test_secret",
         ):
             with self.assertRaises(HTTPException) as raised:
-                get_current_user()
+                get_current_user(request_from("203.0.113.10"))
 
         self.assertEqual(raised.exception.status_code, 503)
 

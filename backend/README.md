@@ -1,8 +1,10 @@
 # Backend configuration
 
-For local development, copy `.env.example` to `.env` in this directory. Keep
-`FLASK_ENV=development` explicit to enable the development-only authentication
-bypass. Do not commit `.env` or put real credentials in the example file.
+For local development, copy `.env.example` to `.env` in this directory. The
+development-only authentication bypass accepts unauthenticated requests only
+from loopback clients; the example binds the API to `127.0.0.1`. Do not expose
+the development server to a network, commit `.env`, or put real credentials
+in the example file.
 
 For production, set `FLASK_ENV=production` and configure `CLERK_SECRET_KEY`,
 `CLERK_JWT_ISSUER`, and `CLERK_JWT_AUDIENCE` from the same Clerk instance. Use
@@ -45,5 +47,6 @@ unset, the previous localhost and `researchmind.ai` origins remain enabled.
 Paper analysis and vector indexing use in-process FastAPI background tasks.
 They are not durable across process restarts and do not have a retry queue or
 persisted job status. PDF files are stored in the database as binary data, and
-the current list endpoints do not paginate results. These are operational
-limits to account for before scaling beyond a single-process deployment.
+uploads are limited to 25 MiB per file. The current list endpoints do not
+paginate results. These are operational limits to account for before scaling
+beyond a single-process deployment.

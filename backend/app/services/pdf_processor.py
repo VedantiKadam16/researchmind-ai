@@ -2,6 +2,11 @@ import fitz # PyMuPDF
 import re
 from typing import List, Dict, Any
 
+
+class PDFProcessingError(ValueError):
+    pass
+
+
 class PDFProcessor:
     @staticmethod
     def extract_text_and_metadata(pdf_bytes: bytes) -> dict:
@@ -39,6 +44,31 @@ class PDFProcessor:
             "word_count": word_count,
             "char_count": char_count
         }
+
+    @staticmethod
+    def extract_reference_section(pdf_bytes: bytes) -> str:
+        """Return the document's bibliography text without inventing entries."""
+        try:
+            with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+                text = "\n".join(page.get_text("text") for page in doc)
+        except (fitz.FileDataError, RuntimeError, ValueError) as exc:
+            raise PDFProcessingError("Unable to read PDF reference text.") from exc
+
+        start = re.search(
+            r"(?im)^\s*(?:references|bibliography|works cited)\s*:?\s*$",
+            text,
+        )
+        if not start:
+            return ""
+
+        section = text[start.end():]
+        end = re.search(
+            r"(?im)^\s*(?:appendix(?:es)?|acknowledg(?:e)?ments|author contributions|funding|conflict of interest|supplementary material)\s*:?\s*$",
+            section,
+        )
+        if end:
+            section = section[:end.start()]
+        return section.strip()
 
     @staticmethod
     def chunk_text(text: str, chunk_size: int = 1000, chunk_overlap: int = 200) -> List[Dict[str, Any]]:
